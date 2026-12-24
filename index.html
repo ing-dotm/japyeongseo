@@ -14,7 +14,7 @@ p{max-width:68ch}.in{max-width:1240px;margin:auto;padding-inline:max(16px,3vw)}
 header .in{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding-block:12px}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 button{font:inherit;font-weight:700;min-height:44px;padding:8px 18px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;cursor:pointer}
-button.go{background:var(--blue);border-color:var(--blue);color:#fff}button:disabled{opacity:.5;cursor:default}
+a.btn{display:inline-flex;align-items:center;font-weight:700;min-height:44px;padding:8px 18px;border:1px solid var(--blue);border-radius:10px;background:var(--blue);color:#fff;text-decoration:none}button.go{background:var(--blue);border-color:var(--blue);color:#fff}button:disabled{opacity:.5;cursor:default}
 :focus-visible{outline:3px solid var(--sun);outline-offset:2px;box-shadow:0 0 0 2px var(--ink)}
 .small{font-size:14px;color:var(--mute)}.bad{color:var(--bad)}
 label{font-size:14px;font-weight:600;display:block}
@@ -56,9 +56,9 @@ summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:
  <p class="small" style="margin-top:10px">초안과 결과는 이 브라우저에만 저장됩니다. 심사는 ChatGPT나 Gemini 같은 AI에 질문을 붙여 넣어 받습니다. 이 사이트에는 로그인이 필요 없습니다.</p>
 </div></section>
 <div class="in"><div class="row"><p id="stat" role="status"></p><button id="stop" hidden>중단</button></div>
-<section id="manual" hidden aria-labelledby="mtitle"><h2 id="mtitle" tabindex="-1"></h2><p style="margin-bottom:14px">질문을 복사해 ChatGPT나 Gemini 같은 AI에 붙여 넣고, 받은 답을 여기에 붙이면 같은 화면으로 볼 수 있습니다. 글은 그 AI 회사에 전달됩니다.</p>
-<ol><li><b>질문을 복사해 AI에 보내세요.</b><textarea id="mq" readonly aria-label="AI에 보낼 질문"></textarea><div class="row" style="margin-top:8px"><button class="go" id="mcopy">질문 복사</button></div></li>
-<li><b>AI의 답을 전부 복사해 붙여 넣으세요.</b><textarea id="ma" aria-label="AI의 답" placeholder="{ 로 시작해 } 로 끝나는 답 전체"></textarea><div class="row" style="margin-top:8px"><button class="go" id="mok">결과 보기</button><button id="mclose">닫기</button></div></li></ol><p id="mst" role="status" style="margin-top:10px;font-weight:600"></p></section></div>
+<section id="manual" hidden aria-labelledby="mtitle"><h2 id="mtitle" tabindex="-1"></h2><p style="margin-bottom:14px">글은 고른 AI의 회사에 전달됩니다.</p>
+<ol><li><b>AI를 고르면 질문이 복사됩니다. 열린 화면에 붙여 넣어 보내세요.</b><div class="row" style="margin-top:8px"><a class="go btn" data-copy href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPT 열기</a><a class="go btn" data-copy href="https://gemini.google.com/app" target="_blank" rel="noopener">Gemini 열기</a><button id="mcopy" data-copy>질문만 복사</button></div><details id="mqd"><summary>질문 내용 보기</summary><textarea id="mq" readonly aria-label="AI에 보낼 질문"></textarea></details></li>
+<li><b>AI의 답을 복사한 뒤 돌아와 누르세요.</b><div class="row" style="margin-top:8px"><button class="go" id="mok">답 붙여 넣고 결과 보기</button><button id="mclose">닫기</button></div><textarea id="ma" aria-label="AI의 답" placeholder="버튼이 안 되면 여기에 직접 붙여 넣으세요."></textarea></li></ol><p id="mst" role="status" style="margin-top:10px;font-weight:600"></p></section></div>
 <section class="hero" id="hero"></section>
 <nav id="nav"><div class="in" role="tablist" aria-label="심사 결과"></div></nav>
 <section class="in pane" id="pane" role="tabpanel"></section>
@@ -1987,51 +1987,115 @@ const ctx=()=>{const f=st.fields,k=KINDS.find(k=>k.id===f.kind)||KINDS[0];return
 const read=()=>{F.forEach(i=>st.fields[i]=$(i).value)};
 const why=e=>({not_granted:'Claude 사용이 허용되지 않아 심사할 수 없습니다. 권한을 허용한 뒤 다시 눌러 주세요.',rate_limited:'지금은 사용 한도에 걸렸습니다. 잠시 뒤 다시 눌러 주세요.'}[e?.code]||(e?.name==='AbortError'||e?.code==='cancelled'||e?.code==='aborted'?'심사를 중단했습니다.':'심사를 마치지 못했습니다. 글은 그대로 있으니 다시 눌러 주세요.'));
 let smp;const getS=()=>smp??=(window.claude?.use?claude.use('sample'):Promise.resolve(null));
-function parse(t){const a=t.indexOf('{'),b=t.lastIndexOf('}');const r=JSON.parse(t.slice(a,b+1));return r}
+// AI가 따옴표를 바꾸거나 쉼표를 더 넣은 JSON도 읽는다
+function parse(t){t=String(t);const s=t.slice(t.indexOf('{'),t.lastIndexOf('}')+1);
+  try{return JSON.parse(s)}catch(e){}
+  const nl=x=>x.replace(/"(?:[^"\\]|\\[\s\S])*"/g,m=>m.replace(/\r?\n/g,'\\n')).replace(/,(\s*[}\]])/g,'$1');
+  try{return JSON.parse(nl(s))}catch(e){}
+  return JSON.parse(nl(s.replace(/[“”„]/g,'"')))}
 
 
 const evalPrompt=text=>`${STRICT}\n\n심사위원 구성:\n${PANEL.map(p=>`[${p.id}] ${p.name}: ${p.look}`).join('\n')}\n\n채점 기준:\n${RUBRIC()}\n\n따로 점검할 항목(채점에는 넣지 않는다. 글에서 확인되지 않으면 ok를 false로 둔다):\n${CHECKS.map(c=>`[${c.id}] ${c.name}`).join('\n')}\n\n${ctx()}\n\n학생 글(JSON 문자열):\n${JSON.stringify(text)}\n\n아래 모양의 JSON 하나만 출력한다. 모든 quote는 학생 글에서 글자 그대로 복사한 60자 이하의 연속된 구절이다.
 {"summary":"총평 2~3문장. 가장 큰 약점을 먼저","strengths":[{"quote":""}],"criteria":[{"id":"기준 id","level":1,"quote":"판정 근거 구절. 없으면 빈 문자열","reason":"왜 이 단계인지","fix":"한 단계 올리는 구체적 방법"}],"marks":[{"quote":"고칠 구절","problem":"무엇이 왜 약한지","fix":"무엇을 어떻게 바꿀지"}],"checks":[{"id":"점검 id","ok":true,"note":"글에서 확인한 이유 한 문장"}],"missing":[{"what":"빠진 내용","ask":"학생이 떠올려 답해야 할 질문"}],"panel":[{"id":"심사위원 id","opinion":"이 위원의 판단 2문장","question":"글의 구체적인 부분을 파고드는 질문","check":"무엇을 확인하려는지"}],"plan":[{"title":"15자 안팎","how":"한두 문장"}],"standard":{"code":"성취기준 목록에 있는 코드 그대로. 목록이 없거나 맞는 것이 없으면 빈 문자열","how":"이 글이 그 기준에서 채운 부분과 빠진 부분"}${target()?`,"univ":{"good":"희망 대학이 보는 것 가운데 글에 드러난 점 한 문장. 없으면 빈 문자열","gap":"부족한 점과 보완 방법 한두 문장"}`:''}}
 criteria는 모든 기준, marks는 4~8개, strengths는 정말 있을 때만 0~2개, checks는 점검 항목 전부, missing은 2~4개, panel은 세 위원 각 1개, plan은 효과가 큰 순서로 3개.`;
-const betterPrompt=()=>{const lim=+st.fields.limit;return `${STRICT}\n\n${ctx()}\n\n학생 글(JSON 문자열):\n${JSON.stringify(st.judged)}\n\n심사 결과:\n${JSON.stringify({criteria:st.res.criteria,marks:st.res.marks,missing:st.res.missing,checks:st.res.checks,plan:st.res.plan})}\n\n심사에서 지적한 부분을 모두 반영해 글 전체를 보완하라.
-규칙:
+const brules=()=>{const lim=+st.fields.limit;return `규칙:
 - 학생이 직접 쓴 글처럼 1인칭과 원래 문체(‘-였다’ 등)를 지킨다. 선생님이 쓰는 ‘-함’, ‘탁월함’ 같은 학생부 문체와 자기 칭찬을 쓰지 않는다.
 - 흐름은 궁금해진 계기, 직접 한 활동, 결과와 해석, 달라진 생각, 이어지는 질문 순서로 잡는다.
 - 원문에 없는 활동, 책, 자료, 수치, 대화, 감정을 만들지 않는다. 필요한데 원문에 없는 사실은 [무엇을 채울지] 형태의 빈칸으로 둔다. 빈칸 안내는 20자 이내, 전체 3~7개.
 - 학생이 새로 조사했거나 어떤 의문을 품었다고 지어내지 않는다. 그런 문장도 빈칸을 쓴다.
 - 틀린 개념과 자료에 맞지 않는 결론은 바르게 고친다. 교과서 수준에서 확실한 내용만 쓴다.
 - 좋은 문장은 그대로 둔다. 학생부에 적을 수 없는 내용(교외 수상, 어학 성적, 논문 실적, 특정 대학·기관 이름, 부모 직업)은 뺀다.
-- ${lim?`빈칸을 채울 여유를 두고 공백 포함 ${Math.round(lim*.9)}자를 넘지 않는다.`:'원문 길이의 1.5배를 넘지 않는다.'}
+- ${lim?`빈칸을 채울 여유를 두고 공백 포함 ${Math.round(lim*.9)}자를 넘지 않는다.`:'원문 길이의 1.5배를 넘지 않는다.'}`};
+const betterPrompt=()=>`${STRICT}\n\n${ctx()}\n\n학생 글(JSON 문자열):\n${JSON.stringify(st.judged)}\n\n심사 결과:\n${JSON.stringify({criteria:st.res.criteria,marks:st.res.marks,missing:st.res.missing,checks:st.res.checks,plan:st.res.plan})}\n\n심사에서 지적한 부분을 모두 반영해 글 전체를 보완하라.
+${brules()}
 아래 JSON 하나만 출력한다. 이어 붙이면 완성된 글이 되도록 문장 단위로 나눈다. k는 그대로 둔 문장 keep, 고친 문장 fix, 새 문장 new. p는 새 문단이 시작될 때만 true. why는 keep이 아닐 때 바꾼 이유 한 문장.
-{"segments":[{"t":"문장","k":"fix","p":false,"why":""}]}`};
+{"segments":[{"t":"문장","k":"fix","p":false,"why":""}]}`;
 // AI의 답이나 붙여 넣은 답을 화면이 쓰는 모양으로 바꾼다
 const objs=(x,k)=>Array.isArray(x)?x.filter(o=>o&&typeof o==='object'&&(!k||o[k])):[];
 function applyEval(raw,text){
-  const r=parse(raw),cr=objs(r.criteria,'id').filter(c=>CRITERIA.some(x=>x.id===c.id));if(cr.length<CRITERIA.length-2)throw Error('shape');
+  const r=typeof raw==='string'?parse(raw):raw,cr=objs(r.criteria,'id').filter(c=>CRITERIA.some(x=>x.id===c.id));
+  // 빠진 항목을 1단계로 채점하지 않는다
+  if(CRITERIA.some(x=>!x.na&&!cr.some(c=>c.id===x.id)))throw Error('shape');CRITERIA.forEach(x=>{if(!cr.some(c=>c.id===x.id))cr.push({id:x.id,level:null})});
   cr.forEach(c=>{if(c.level==='null'||c.level==='')c.level=null});const u=target();
   const res={summary:r.summary,criteria:cr,strengths:objs(r.strengths,'quote'),marks:objs(r.marks,'quote'),missing:objs(r.missing,'what'),checks:objs(r.checks,'id'),panel:objs(r.panel,'question').slice(0,3),plan:objs(r.plan,'title'),standard:r.standard&&typeof r.standard==='object'?r.standard:null,univ:u&&r.univ&&typeof r.univ==='object'?{id:u.id,good:r.univ.good,gap:r.univ.gap}:null};
   st={...st,res,judged:text,better:null,fill:{},ans:{},hist:[...(st.sample?[]:st.hist),grade(res,text).score].slice(-20),sample:false,edit:false,tab:'better'};st.fields.text=text;put();save();
 }
 function applyBetter(raw){
-  const b=objs(parse(raw).segments).filter(x=>typeof x.t==='string'&&x.t.trim()).map(x=>({t:x.t.trim(),k:['keep','new'].includes(x.k)?x.k:'fix',p:x.p===true,why:String(x.why||'')}));if(!b.length)throw Error('shape');
+  const b=objs((typeof raw==='string'?parse(raw):raw).segments).filter(x=>typeof x.t==='string'&&x.t.trim()).map(x=>({t:x.t.trim(),k:['keep','new'].includes(x.k)?x.k:'fix',p:x.p===true,why:String(x.why||'')}));if(!b.length)throw Error('shape');
   st.better=b;st.fill={};
 }
 // Claude를 부를 수 없는 사람은 질문을 복사해 다른 AI에 묻고 답을 붙여 넣는다
 const NOAI=['not_granted','sampling_disabled','session_expired','not_declared','capability_disabled','capability_removed'];
 const MT={eval:'AI에게 심사받기',better:'이제 보완본을 받아 보세요',answer:'답변 평가받기'};
-function manPrompt(){const m=st.man;return m.kind==='eval'?evalPrompt(m.text):m.kind==='better'?betterPrompt():answerPrompt(m.i,m.text)}
-function showMan(){const m=st.man;$('manual').hidden=!m;if(!m)return;$('mtitle').textContent=MT[m.kind];$('mq').value=manPrompt();$('ma').placeholder=m.kind==='answer'?'AI의 답 전체':'{ 로 시작해 } 로 끝나는 답 전체'}
-function openMan(kind,text,i){st.man={kind,text,i};$('ma').value='';$('mst').textContent='';save();showMan();$('manual').scrollIntoView({block:'start'});$('mtitle').focus({preventScroll:true})}
+const BFORM='@글 || 그대로, 고침, 새로 중 하나 || 새 문단이 시작되면 새문단, 아니면 이어서 || 문장 || 바꾼 이유 한 문장. 그대로 둔 문장이면 없음';
+const FORM=`답의 형식:
+- 답 전체를 코드 블록 하나에 넣는다. 코드 블록 밖에는 아무것도 쓰지 않는다.
+- 한 줄에 한 항목씩 @이름으로 시작하고 칸은 || 로 나눈다. 칸 안에서는 줄을 바꾸지 않는다. 쓸 내용이 없는 칸은 없음이라고 쓴다.
+- 구절은 학생 글에서 글자 그대로 복사한 60자 이하의 연속된 부분이다.
+- 마지막 줄에는 @끝 만 쓴다.`;
+const fullPrompt=text=>`${STRICT}\n\n심사위원 구성:\n${PANEL.map(p=>`[${p.id}] ${p.name}: ${p.look}`).join('\n')}\n\n채점 기준:\n${RUBRIC().replace(/level을 null로 둔다/g,'단계에 해당없음이라고 쓴다')}\n\n점검 항목(채점에는 넣지 않는다. 글에서 확인되지 않으면 아니오):\n${CHECKS.map(c=>`[${c.id}] ${c.name}`).join('\n')}\n\n${ctx()}\n\n학생 글(JSON 문자열):\n${JSON.stringify(text)}\n\n먼저 글을 심사하고, 이어서 지적한 부분을 모두 반영해 글 전체를 보완하라.\n보완 ${brules()}\n\n${FORM}
+@총평 || 2~3문장. 가장 큰 약점을 먼저
+@살림 || 잘 쓴 구절 (정말 있을 때만 0~2줄)
+@기준 || 기준 id || 단계 숫자 || 근거 구절 || 왜 이 단계인지 || 한 단계 올리는 구체적 방법 (기준 7개 모두)
+@첨삭 || 고칠 구절 || 무엇이 왜 약한지 || 무엇을 어떻게 바꿀지 (4~6줄)
+@점검 || 점검 id || 예 또는 아니오 || 이유 한 문장 (점검 항목 모두)
+@빠짐 || 빠진 내용 || 학생이 떠올려 답해야 할 질문 (2~3줄)
+@면접 || 심사위원 id || 판단 2문장 || 글의 구체적인 부분을 파고드는 질문 || 확인하려는 것 (위원마다 한 줄)
+@계획 || 15자 안팎 제목 || 한두 문장 (효과가 큰 순서로 3줄)${subject()?'\n@성취 || 가장 가까운 성취기준 코드 그대로 || 글이 채운 부분과 빠진 부분':''}${target()?'\n@대학 || 희망 대학이 보는 것 가운데 드러난 점 || 부족한 점과 보완 방법':''}
+${BFORM} (이어 붙이면 완성된 글이 되도록 문장마다 한 줄)
+@끝`;
+const partPrompt=()=>betterPrompt().split('아래 JSON 하나만')[0]+`${FORM}\n${BFORM} (이어 붙이면 완성된 글이 되도록 문장마다 한 줄)\n@끝`;
+const END='=== 질문 끝. 위 내용대로 답한다 ===';
+function manPrompt(){const m=st.man;return(m.kind==='eval'?fullPrompt(m.text):m.kind==='better'?partPrompt():answerPrompt(m.i,m.text))+'\n\n'+END}
+const bad=(code,msg)=>Object.assign(Error(code),{msg,code});
+const MSG={question:'AI의 답이 아니라 보낼 질문을 붙여 넣으셨습니다. 질문을 ChatGPT나 Gemini에 보내고, 거기서 받은 답을 복사해 붙여 주세요.',cut:'답이 중간에 끊겼습니다. AI에 ‘이어서 써 줘’라고 보낸 뒤, 새로 받은 답을 아래 칸의 맨 끝에 이어 붙이세요.',shape:'이 글에서는 심사 결과를 찾지 못했습니다. AI에 ‘처음에 알려 준 형식대로 다시 써 줘’라고 보낸 뒤, 새 답을 복사해 붙여 주세요.'};
+// 대화 전체를 복사했어도 질문을 뺀 답만 남긴다
+function onlyAnswer(raw){const e=[...raw.matchAll(/=+\s*질문 끝[^=\n]*=+/g)].pop(),t=e?raw.slice(e.index+e[0].length).trim():raw.trim();
+  if((e&&t.length<20)||(!e&&t.includes('상위권 대학 학생부종합전형 서류를 여러 해 검토한')))throw bad('question',MSG.question);return t}
+function readTags(raw){
+  const t=raw.replace(/```[a-z]*/gi,'').replace(/\\([\[\]|@*_])/g,'$1').replace(/\*\*/g,''),re=/[@＠]\s*(총평|살림|기준|첨삭|점검|빠짐|면접|계획|성취|대학|글)\s*[|｜:]{1,2}|[@＠]\s*(끝)/g,hit=[...t.matchAll(re)];
+  if(!hit.length)return null;
+  const none=/^[\-–—(]*\s*(없음|해당\s*없음)?\s*[).]*$/,rows=hit.map((m,i)=>({n:m[1]||m[2],v:t.slice(m.index+m[0].length,hit[i+1]?.index).split(/[|｜]{1,2}/).map(x=>x.replace(/\s+/g,' ').trim())}));
+  const all=(n,f)=>rows.filter(r=>r.n===n).map(r=>f((i=>none.test(r.v[i]||'')?'':r.v[i]),r.v)),q=x=>x.replace(/^["'“‘]+|["'”’]+$/g,'');
+  const id=(list,s='')=>{const k=s.toLowerCase().match(/[a-z]+/)?.[0];return(list.find(x=>x.id===k)||list.find(x=>norm(s).includes(norm(x.name))))?.id};
+  const lv=s=>{const d=/[1-5]/.exec(s||'');return d?+d[0]:/없음|null/.test(s||'')?null:undefined};
+  const one=(n,f)=>all(n,f)[0];
+  return{done:rows.some(r=>r.n==='끝'),summary:one('총평',g=>g(0)),strengths:all('살림',g=>({quote:q(g(0))})),
+    criteria:all('기준',(g,v)=>({id:id(CRITERIA,v[0]),level:lv(v[1]),quote:q(g(2)),reason:g(3),fix:g(4)})).filter(c=>c.id&&c.level!==undefined&&(c.level||CRITERIA.find(x=>x.id===c.id).na)),
+    marks:all('첨삭',g=>({quote:q(g(0)),problem:g(1),fix:g(2)})),checks:all('점검',(g,v)=>({id:id(CHECKS,v[0]),ok:/^(예|네|yes|true)/i.test(v[1]||''),note:g(2)})),
+    missing:all('빠짐',g=>({what:g(0),ask:g(1)})),panel:all('면접',(g,v)=>({id:id(PANEL,v[0]),opinion:g(1),question:g(2),check:g(3)})).filter(p=>p.id),plan:all('계획',g=>({title:g(0),how:g(1)})),
+    standard:one('성취',g=>({code:g(0),how:g(1)})),univ:one('대학',g=>({good:g(0),gap:g(1)})),
+    segments:all('글',(g,v)=>({t:v[2]||'',k:/그대로|keep/.test(v[0])?'keep':/새로|new/.test(v[0])?'new':'fix',p:/새\s*문단/.test(v[1]||''),why:g(3)}))}}
+function readAnswer(raw){const t=onlyAnswer(raw),r=readTags(t);if(r)return r;try{return{done:true,...parse(t)}}catch(e){throw bad('shape',MSG.shape)}}
+function showMan(){const m=st.man;$('manual').hidden=!m;if(!m)return;$('mtitle').textContent=MT[m.kind];$('mq').value=manPrompt();$('mqd').open=false}
+function openMan(kind,text,i){st.man={kind,text,i};failed=null;$('ma').value='';$('mst').textContent='';save();showMan();$('manual').scrollIntoView({block:'start'});$('mtitle').focus({preventScroll:true})}
 async function startMan(){if(busy)return;read();const text=st.fields.text.trim();if(text.length<80){say('80자 이상 써야 심사할 수 있습니다.');return}say('');await ready;openMan('eval',text)}
 $('other').onclick=startMan;
 $('mclose').onclick=()=>{st.man=null;save();showMan()};
-$('mcopy').onclick=async()=>{const q=$('mq');try{await navigator.clipboard.writeText(q.value);$('mst').textContent='질문을 복사했습니다. AI에 붙여 넣고 답을 받아 오세요.'}catch(e){q.focus();q.select();$('mst').textContent='자동으로 복사하지 못했습니다. 선택된 질문을 직접 복사해 주세요.'}};
-$('mok').onclick=()=>{const m=st.man,raw=$('ma').value.trim();if(!m)return;if(!raw){$('mst').textContent='AI의 답을 먼저 붙여 넣어 주세요.';return}
+// 새 창이 열리기 전에 복사가 끝나도록 바로 복사하고, 안 되면 브라우저의 복사 기능을 쓴다
+const COPIED='질문을 복사했습니다. AI에 붙여 넣어 보내고, 답을 복사해 돌아오세요.';
+function copyQ(){const v=$('mq').value,x=document.createElement('textarea');x.value=v;x.readOnly=true;x.style.cssText='position:fixed;top:0;left:0;opacity:0;font-size:16px';document.body.append(x);x.select();x.setSelectionRange(0,v.length);let ok=false;try{ok=document.execCommand('copy')}catch(e){}x.remove();
+  if(ok){$('mst').textContent=COPIED;return}
+  const no=()=>{$('mqd').open=true;$('mq').focus();$('mq').select();$('mst').textContent='자동으로 복사하지 못했습니다. 선택된 질문을 직접 복사해 주세요.'};
+  try{navigator.clipboard.writeText(v).then(()=>$('mst').textContent=COPIED,no)}catch(e){no()}}
+document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',copyQ));
+let failed=null;
+function take(raw){const m=st.man;if(!m)return;
   try{
-    if(m.kind==='eval'){applyEval(raw,m.text);render();cnt();openMan('better');$('mst').textContent='심사 결과가 아래에 나왔습니다. 보완본도 같은 방법으로 받으세요.';return}
-    if(m.kind==='better'){applyBetter(raw);st.man=null;st.tab='better';save();showMan();render();say('심사와 보완본이 모두 준비되었습니다.');$('nav').scrollIntoView();return}
-    st.man=null;save();showMan();st.tab='panel';render();const o=$('rep'+m.i);if(o){o.textContent=raw.slice(0,4000);o.scrollIntoView({block:'center'})}
-  }catch(e){$('mst').textContent='답을 읽지 못했습니다. AI의 답이 중간에 끊기지 않았는지 보고, { 부터 마지막 } 까지 모두 복사해 다시 붙여 주세요.'}};
+    if(m.kind==='answer'){const t=onlyAnswer(raw);st.man=null;st.tab='panel';save();showMan();render();const o=$('rep'+m.i);if(o){o.textContent=t.slice(0,4000);o.scrollIntoView({block:'center'})}return}
+    const r=readAnswer(raw);
+    if(m.kind==='eval'){try{applyEval(r,m.text)}catch(e){throw r.done?bad('shape',MSG.shape):bad('cut',MSG.cut)}cnt();
+      if(!r.done||!objs(r.segments,'t').length){render();openMan('better');$('mst').textContent='심사 결과는 아래에 나왔습니다. 보완본은 답이 끊겨서 한 번 더 받아야 합니다.';return}}
+    let note='심사와 보완본이 모두 준비되었습니다.';
+    try{applyBetter(r)}catch(e){throw r.done?bad('shape',MSG.shape):bad('cut',MSG.cut)}
+    if(!r.done)note='보완본이 끝까지 왔는지 확인해 주세요. 답의 마지막 표시가 없었습니다.';
+    st.man=null;st.tab='better';save();showMan();render();say(note);$('stat').scrollIntoView();
+  }catch(e){failed={raw,code:e.code};$('ma').value=raw;$('mst').textContent=e.msg||MSG.shape}}
+$('ma').addEventListener('paste',()=>setTimeout(()=>{if($('ma').value.trim())take($('ma').value)}));
+$('mok').onclick=async()=>{const v=$('ma').value;if(v.trim()&&v!==failed?.raw){take(v);return}
+  let c='';try{c=await navigator.clipboard.readText()}catch(e){}
+  if(!c.trim()||c===failed?.raw){if(!v.trim()||!c.trim())$('mst').textContent=v.trim()?$('mst').textContent:'자동으로 붙여 넣지 못했습니다. 아래 칸을 길게 눌러 직접 붙여 넣어 주세요.';$('ma').focus();return}
+  take(failed?.code==='cut'?v+'\n'+c:c)};
 
 async function run(){
   if(busy)return;read();const text=st.fields.text.trim();
