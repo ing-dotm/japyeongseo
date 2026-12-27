@@ -2032,12 +2032,36 @@ function applyBetter(raw){
 const NOAI=['not_granted','sampling_disabled','session_expired','not_declared','capability_disabled','capability_removed'];
 const MT={eval:'AI에게 심사받기',better:'이제 보완본을 받아 보세요',answer:'답변 평가받기'};
 const BFORM='@글 || 그대로, 고침, 새로 중 하나 || 새 문단이 시작되면 새문단, 아니면 이어서 || 문장 || 바꾼 이유 한 문장. 그대로 둔 문장이면 없음';
+// 긴 글은 고친 문장만 받고 나머지는 원문으로 채워 한 번에 끝낸다
+const EFORM=`@고침 || 고칠 원문 문장 전체를 글자 그대로 || 고친 문장 전체. 빼야 할 문장이면 삭제 || 바꾼 이유 한 문장
+@추가 || 바로 앞에 오는 원문 문장을 글자 그대로 || 새로 넣을 문장 || 넣은 이유 한 문장
+(글이 길므로 글 전체를 다시 쓰지 않는다. 고칠 문장만 글에 나온 순서대로 쓰고, 고침과 추가를 합쳐 30줄을 넘지 않는다. 앞부분에 몰리지 않게 글 끝까지 살핀다. 고치지 않은 문장은 쓰지 않는다. 60자 제한은 원문 문장에 적용하지 않는다)`;
+function mergeEdits(text,edits){
+  const G=[];let miss=0;
+  for(const e of edits){const p=locate(text,e.q);if(!p||!e.t){miss++;continue}
+    let[a,b]=p,s=a,z=b;while(s>0&&text[s-1]!=='\n'&&!(/\s/.test(text[s-1])&&/[.!?]["'”’)]*$/.test(text.slice(Math.max(0,s-4),s-1))))s--;
+    if(!/[.!?]["'”’)]*$/.test(text.slice(s,b)))while(z<text.length&&text[z]!=='\n'){z++;if(/[.!?]/.test(text[z-1])&&(z>=text.length||/[\s"'”’)]/.test(text[z]))){while(/["'”’)]/.test(text[z]||''))z++;break}}
+    G.push({...e,a,b,s,z})}
+  G.sort((x,y)=>x.s-y.s||x.a-y.a);
+  const M=[];for(const g of G){const l=M[M.length-1];if(l&&g.s<l.z){l.z=Math.max(l.z,g.z);l.e.push(g)}else M.push({s:g.s,z:g.z,e:[g]})}
+  const out=[];let c=0,np=false;
+  const push=(t,k,why='')=>{t=t.replace(/\s+/g,' ').trim();if(t){out.push({t,k,p:np&&!!out.length,why});np=false}};
+  const keep=t=>t.split(/(\n+)/).forEach(x=>{if(/^\n+$/.test(x))np=true;else(x.match(/[\s\S]+?(?:[.!?]["'”’)]*(?=\s|$)|$)/g)||[]).forEach(y=>push(y,'keep'))});
+  for(const m of M){keep(text.slice(c,m.s));const fx=m.e.filter(e=>!e.add),src=text.slice(m.s,m.z);
+    if(!fx.length)keep(src);else{let r='',at=m.s;for(const e of fx){if(e.a<at){miss++;continue}const len=e.b-e.a,del=/^\(?삭제\)?\.?$/.test(e.t);
+        // 일부만 인용하고 문장 전체를 고쳐 쓴 답은 문장 전체를 바꾼다
+        if(fx.length===1&&len<(m.z-m.s)*.8&&(del||(e.t.length>len*1.5&&e.t.length>=(m.z-m.s)*.7))){r=del?'':e.t;at=m.z;break}
+        let t=del?'':e.t;if(t&&/[.!?]$/.test(text.slice(e.a,e.b))&&!/[.!?]["'”’)]*$/.test(t))t+='.';if(/^[.!?]/.test(text.slice(e.b))&&t)t=t.replace(/[.!?]$/,'');
+        r+=text.slice(at,e.a)+t;at=e.b}
+      r+=text.slice(at,m.z);if(/\p{L}|\p{N}/u.test(r))push(r,'fix',fx.map(e=>e.why).filter(Boolean).join(' '))}
+    m.e.filter(e=>e.add).forEach(e=>push(e.t,'new',e.why));c=m.z}
+  keep(text.slice(c));return{seg:out,miss,n:edits.length-miss}}
 const FORM=`답의 형식:
 - 답 전체를 코드 블록 하나에 넣는다. 코드 블록 밖에는 아무것도 쓰지 않는다.
 - 한 줄에 한 항목씩 @이름으로 시작하고 칸은 || 로 나눈다. 칸 안에서는 줄을 바꾸지 않는다. 쓸 내용이 없는 칸은 없음이라고 쓴다.
 - 구절은 학생 글에서 글자 그대로 복사한 60자 이하의 연속된 부분이다.
 - 마지막 줄에는 @끝 만 쓴다.`;
-const fullPrompt=text=>`${STRICT}\n\n심사위원 구성:\n${PANEL.map(p=>`[${p.id}] ${p.name}: ${p.look}`).join('\n')}\n\n채점 기준:\n${RUBRIC().replace(/level을 null로 둔다/g,'단계에 해당없음이라고 쓴다')}\n\n점검 항목(채점에는 넣지 않는다. 글에서 확인되지 않으면 아니오):\n${CHECKS.map(c=>`[${c.id}] ${c.name}`).join('\n')}\n\n${ctx()}\n\n학생 글(JSON 문자열):\n${JSON.stringify(text)}\n\n${text.length>LONG?'글을 심사하라. 글 전체에서 고르게 골라 지적한다.':`먼저 글을 심사하고, 이어서 지적한 부분을 모두 반영해 글 전체를 보완하라.\n보완 ${brules()}`}\n\n${FORM}
+const fullPrompt=text=>`${STRICT}\n\n심사위원 구성:\n${PANEL.map(p=>`[${p.id}] ${p.name}: ${p.look}`).join('\n')}\n\n채점 기준:\n${RUBRIC().replace(/level을 null로 둔다/g,'단계에 해당없음이라고 쓴다')}\n\n점검 항목(채점에는 넣지 않는다. 글에서 확인되지 않으면 아니오):\n${CHECKS.map(c=>`[${c.id}] ${c.name}`).join('\n')}\n\n${ctx()}\n\n학생 글(JSON 문자열):\n${JSON.stringify(text)}\n\n먼저 글을 심사하고, 이어서 지적한 부분을 모두 반영해 글 전체를 보완하라.${text.length>LONG?' 지적은 글 전체에서 고르게 한다.':''}\n보완 ${brules()}\n\n${FORM}
 @총평 || 2~3문장. 가장 큰 약점을 먼저
 @살림 || 잘 쓴 구절 (정말 있을 때만 0~2줄)
 @기준 || 기준 id || 단계 숫자 || 근거 구절 || 왜 이 단계인지 || 한 단계 올리는 구체적 방법 (기준 7개 모두)
@@ -2045,10 +2069,10 @@ const fullPrompt=text=>`${STRICT}\n\n심사위원 구성:\n${PANEL.map(p=>`[${p.
 @점검 || 점검 id || 예 또는 아니오 || 이유 한 문장 (점검 항목 모두)
 @빠짐 || 빠진 내용 || 학생이 떠올려 답해야 할 질문 (2~3줄)
 @면접 || 심사위원 id || 판단 2문장 || 글의 구체적인 부분을 파고드는 질문 || 확인하려는 것 (위원마다 한 줄)
-@계획 || 15자 안팎 제목 || 한두 문장 (효과가 큰 순서로 3줄)${subject()?'\n@성취 || 가장 가까운 성취기준 코드 그대로 || 글이 채운 부분과 빠진 부분':''}${target()?'\n@대학 || 희망 대학이 보는 것 가운데 드러난 점 || 부족한 점과 보완 방법':''}${text.length>LONG?'':`
-${BFORM} (이어 붙이면 완성된 글이 되도록 문장마다 한 줄)`}
+@계획 || 15자 안팎 제목 || 한두 문장 (효과가 큰 순서로 3줄)${subject()?'\n@성취 || 가장 가까운 성취기준 코드 그대로 || 글이 채운 부분과 빠진 부분':''}${target()?'\n@대학 || 희망 대학이 보는 것 가운데 드러난 점 || 부족한 점과 보완 방법':''}
+${text.length>LONG?EFORM:BFORM+' (이어 붙이면 완성된 글이 되도록 문장마다 한 줄)'}
 @끝`;
-const partPrompt=()=>betterPrompt().split('아래 JSON 하나만')[0]+`${FORM}\n${BFORM} (이어 붙이면 완성된 글이 되도록 문장마다 한 줄)\n@끝`;
+const partPrompt=()=>betterPrompt().split('아래 JSON 하나만')[0]+`${FORM}\n${st.judged.length>LONG?EFORM:BFORM+' (이어 붙이면 완성된 글이 되도록 문장마다 한 줄)'}\n@끝`;
 const END='=== 질문 끝. 위 내용대로 답한다 ===';
 function manPrompt(){const m=st.man;return(m.kind==='eval'?fullPrompt(m.text):m.kind==='better'?partPrompt():answerPrompt(m.i,m.text))+'\n\n'+END}
 const bad=(code,msg)=>Object.assign(Error(code),{msg,code});
@@ -2057,7 +2081,7 @@ const MSG={question:'AI의 답이 아니라 보낼 질문을 붙여 넣으셨습
 function onlyAnswer(raw){const e=[...raw.matchAll(/=+\s*질문 끝[^=\n]*=+/g)].pop(),t=e?raw.slice(e.index+e[0].length).trim():raw.trim();
   if((e&&t.length<20)||(!e&&t.includes('상위권 대학 학생부종합전형 서류를 여러 해 검토한')))throw bad('question',MSG.question);return t}
 function readTags(raw){
-  const t=raw.replace(/```[a-z]*/gi,'').replace(/\\([\[\]|@*_])/g,'$1').replace(/\*\*/g,''),re=/[@＠]\s*(총평|살림|기준|첨삭|점검|빠짐|면접|계획|성취|대학|글)\s*[|｜:]{1,2}|[@＠]\s*(끝)/g,hit=[...t.matchAll(re)];
+  const t=raw.replace(/```[a-z]*/gi,'').replace(/\\([\[\]|@*_])/g,'$1').replace(/\*\*/g,''),re=/[@＠]\s*(총평|살림|기준|첨삭|점검|빠짐|면접|계획|성취|대학|글|고침|추가)\s*[|｜:]{1,2}|[@＠]\s*(끝)/g,hit=[...t.matchAll(re)];
   if(!hit.length)return null;
   const none=/^[\-–—(]*\s*(없음|해당\s*없음)?\s*[).]*$/,rows=hit.map((m,i)=>({n:m[1]||m[2],v:t.slice(m.index+m[0].length,hit[i+1]?.index).split(/[|｜]{1,2}/).map(x=>x.replace(/\s+/g,' ').trim())}));
   const all=(n,f)=>rows.filter(r=>r.n===n).map(r=>f((i=>none.test(r.v[i]||'')?'':r.v[i]),r.v)),q=x=>x.replace(/^["'“‘]+|["'”’]+$/g,'');
@@ -2069,7 +2093,8 @@ function readTags(raw){
     marks:all('첨삭',g=>({quote:q(g(0)),problem:g(1),fix:g(2)})),checks:all('점검',(g,v)=>({id:id(CHECKS,v[0]),ok:/^(예|네|yes|true)/i.test(v[1]||''),note:g(2)})),
     missing:all('빠짐',g=>({what:g(0),ask:g(1)})),panel:all('면접',(g,v)=>({id:id(PANEL,v[0]),opinion:g(1),question:g(2),check:g(3)})).filter(p=>p.id),plan:all('계획',g=>({title:g(0),how:g(1)})),
     standard:one('성취',g=>({code:g(0),how:g(1)})),univ:one('대학',g=>({good:g(0),gap:g(1)})),
-    segments:all('글',(g,v)=>({t:v[2]||'',k:/그대로|keep/.test(v[0])?'keep':/새로|new/.test(v[0])?'new':'fix',p:/새\s*문단/.test(v[1]||''),why:g(3)}))}}
+    segments:all('글',(g,v)=>({t:v[2]||'',k:/그대로|keep/.test(v[0])?'keep':/새로|new/.test(v[0])?'new':'fix',p:/새\s*문단/.test(v[1]||''),why:g(3)})),
+    edits:rows.filter(r=>r.n==='고침'||r.n==='추가').map(({n,v})=>({q:q(v[0]||''),t:none.test(v[1]||'')?'':v[1],why:none.test(v[2]||'')?'':v[2],add:n==='추가'}))}}
 function readAnswer(raw){const t=onlyAnswer(raw),r=readTags(t);if(r)return r;try{return{done:true,...parse(t)}}catch(e){throw bad('shape',MSG.shape)}}
 function showMan(){const m=st.man;$('manual').hidden=!m;if(!m)return;$('mtitle').textContent=MT[m.kind];$('mq').value=manPrompt();$('mqd').open=false}
 function openMan(kind,text,i){st.man={kind,text,i};failed=null;$('ma').value='';$('mst').textContent='';save();showMan();$('manual').scrollIntoView({block:'start'});$('mtitle').focus({preventScroll:true})}
@@ -2089,10 +2114,12 @@ function take(raw){const m=st.man;if(!m)return;
     if(m.kind==='answer'){const t=onlyAnswer(raw);st.man=null;st.tab='panel';save();showMan();render();const o=$('rep'+m.i);if(o){o.textContent=t.slice(0,4000);o.scrollIntoView({block:'center'})}return}
     const r=readAnswer(raw);
     if(m.kind==='eval'){try{applyEval(r,m.text)}catch(e){throw r.done?bad('shape',MSG.shape):bad('cut',MSG.cut)}cnt();
-      if(!r.done||!objs(r.segments,'t').length){render();openMan('better');$('mst').textContent=m.text.length>LONG?'심사 결과가 아래에 나왔습니다. 글이 길어서 보완본은 따로 받습니다. 같은 방법으로 한 번 더 해 주세요.':'심사 결과는 아래에 나왔습니다. 보완본은 답이 끊겨서 한 번 더 받아야 합니다.';return}}
+      if(!(r.edits?.length)&&(!r.done||!objs(r.segments,'t').length)){render();openMan('better');$('mst').textContent='심사 결과는 아래에 나왔습니다. 보완본은 답이 끊겨서 한 번 더 받아야 합니다.';return}}
+    let note='심사와 보완본이 모두 준비되었습니다.';
+    if(r.edits?.length&&!objs(r.segments,'t').length){const x=mergeEdits(st.judged,r.edits);if(!x.n)throw bad('shape','AI가 고친 문장을 원래 글에서 찾지 못했습니다. AI에 ‘원문 문장을 글자 그대로 적어서 다시 써 줘’라고 보낸 뒤, 새 답을 복사해 붙여 주세요.');r.segments=x.seg;
+      if(x.miss)note+=` 고친 문장 ${x.miss}개는 원래 글에서 위치를 찾지 못해 넣지 않았습니다.`;if(!r.done)note+=' 답이 끝까지 오지 않아 뒷부분은 덜 고쳐졌을 수 있습니다.';r.done=true}
     // 끝 표시가 없고 원문보다 많이 짧으면 끊긴 답으로 본다
     if(!r.done&&objs(r.segments,'t').reduce((n,x)=>n+x.t.length,0)<st.judged.length*.8)throw bad('cut',MSG.cut);
-    let note='심사와 보완본이 모두 준비되었습니다.';
     try{applyBetter(r)}catch(e){throw r.done?bad('shape',MSG.shape):bad('cut',MSG.cut)}
     if(!r.done)note='보완본이 끝까지 왔는지 확인해 주세요. 답의 마지막 표시가 없었습니다.';
     st.man=null;st.tab='better';save();showMan();render();say(note);$('stat').scrollIntoView();
